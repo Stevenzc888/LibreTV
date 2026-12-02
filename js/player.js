@@ -747,7 +747,14 @@ function initPlayer(videoUrl) {
             if (el) el.style.display = 'none';
         });
 
-        showError('视频播放失败: ' + (error.message || '未知错误'));
+        // 红果短剧等源的片源是 HEVC(H.265) 编码。桌面 Chrome/Edge/Safari 支持，
+        // 但精简版 Chromium、部分低端安卓、旧版浏览器没有解码器，会报 code 4。
+        // 这种情况给出可操作的提示，而不是笼统的“播放失败”。
+        const hevcHint = (sourceCode === 'hongguo')
+            ? '该源片源为 HEVC(H.265) 编码，当前浏览器缺少 HEVC 解码器。建议用 Chrome / Edge / Safari 桌面版打开，或改用其他源。'
+            : null;
+
+        showError(hevcHint || ('视频播放失败: ' + (error.message || '未知错误')));
     });
 
     // 添加移动端长按三倍速播放功能

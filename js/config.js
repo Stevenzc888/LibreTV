@@ -101,10 +101,13 @@ const API_SITES = {
         api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/k4vm',
         name: '4K影视'
     },
-    // 红果短剧：走官方网页公开接口（搜索 + 直链 mp4，非 CENC 加密）。
-    // 注意：未登录网页版每部剧只开放前 5 集，完整剧集需在红果 App 内观看。
+    // 红果短剧（全集）：走 App 接口 + CENC 解密，可播放全部剧集。
+    // Worker 端流程：匿名设备注册 → 签名请求拿全集列表 → 换每集播放地址与内容密钥
+    // → 拉取 CENC 加密流 → AES-128-CTR 解密 → 输出明文 mp4。
+    // 片源为 HEVC 编码，Chromium/Chrome 桌面版与 Safari 可直接播放；
+    // 不支持 HEVC 的浏览器（部分精简版/低端安卓）会提示播放失败。
     hongguo: {
-        api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/hongguo',
+        api: 'https://hongguo.yingxi-he2146.workers.dev',
         name: '红果短剧'
     },
 
