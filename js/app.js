@@ -1,6 +1,13 @@
 // 全局变量
-// 默认选中资源：tyyszy/dyttzy 已下线（不可播放/不支持搜索），改为实测可用的源
-let selectedAPIs = JSON.parse(localStorage.getItem('selectedAPIs') || '["ruyi","bfzy","zy360","ikun"]'); // 默认选中资源
+// 默认选中全部可用源（成人源除外）。
+// 之前默认只选 4 个，且老用户 localStorage 里存的是已下线的 tyyszy/dyttzy，
+// 清理后只剩 bfzy+ruyi 两个源，导致搜索结果几乎只来自这两个源。
+const DEFAULT_SELECTED_APIS = () =>
+    Object.keys(API_SITES).filter(k => !API_SITES[k].adult);
+// 改动默认集合时 +1，老用户会在下次打开时自动补齐一次
+const SELECTED_APIS_VERSION = '2';
+
+let selectedAPIs = JSON.parse(localStorage.getItem('selectedAPIs') || 'null') || DEFAULT_SELECTED_APIS();
 let customAPIs = JSON.parse(localStorage.getItem('customAPIs') || '[]'); // 存储自定义API列表
 
 // 添加当前播放的集数索引
@@ -12,18 +19,34 @@ let currentVideoTitle = '';
 // 全局变量用于倒序状态
 let episodesReversed = false;
 
-// 清理 localStorage 中已下线的内置源 id，避免老用户继续选中失效源
+// 修正 localStorage 里的数据源选择：
+//  1) 剔除已下线的源（老用户可能还存着 tyyszy/dyttzy 等）
+//  2) 默认集合升级：只做一次，把新默认源补进来，避免老用户只剩一两个源
+//  3) 兜底：一个都没有时用默认集合
 function sanitizeSelectedAPIs() {
-    if (!Array.isArray(selectedAPIs)) return;
-    const before = selectedAPIs.length;
+    if (!Array.isArray(selectedAPIs)) selectedAPIs = [];
+
+    const before = selectedAPIs.slice();
     selectedAPIs = selectedAPIs.filter(id => id.startsWith('custom_') || API_SITES[id]);
-    if (selectedAPIs.length === 0) {
-        // 全部失效时回落到默认源
-        selectedAPIs = Object.keys(API_SITES).filter(k => !API_SITES[k].adult).slice(0, 4);
+
+    const storedVersion = localStorage.getItem('selectedAPIsVersion');
+    if (storedVersion !== SELECTED_APIS_VERSION) {
+        const customs = selectedAPIs.filter(id => id.startsWith('custom_'));
+        const builtins = selectedAPIs.filter(id => !id.startsWith('custom_'));
+        // 保留用户已有的选择，再补上新默认源（不删除用户自选的源）
+        selectedAPIs = [...new Set([...builtins, ...DEFAULT_SELECTED_APIS()]), ...customs];
+        localStorage.setItem('selectedAPIsVersion', SELECTED_APIS_VERSION);
+        console.log('已升级默认数据源集合');
     }
-    if (selectedAPIs.length !== before) {
+
+    if (selectedAPIs.length === 0) {
+        selectedAPIs = DEFAULT_SELECTED_APIS();
+    }
+
+    const changed = JSON.stringify(before) !== JSON.stringify(selectedAPIs);
+    if (changed) {
         localStorage.setItem('selectedAPIs', JSON.stringify(selectedAPIs));
-        console.log(`已清理 ${before - selectedAPIs.length} 个失效源`);
+        console.log(`数据源选择已更新：${before.length} → ${selectedAPIs.length}`);
     }
 }
 
@@ -46,8 +69,8 @@ document.addEventListener('DOMContentLoaded', function () {
 
     // 设置默认API选择（如果是第一次加载）
     if (!localStorage.getItem('hasInitializedDefaults')) {
-        // 默认选中资源
-        selectedAPIs = ["ruyi", "bfzy", "zy360", "ikun"];
+        // 默认选中全部可用源
+        selectedAPIs = DEFAULT_SELECTED_APIS();
         localStorage.setItem('selectedAPIs', JSON.stringify(selectedAPIs));
 
         // 默认选中过滤开关
