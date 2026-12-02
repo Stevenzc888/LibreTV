@@ -1,5 +1,6 @@
 // 全局变量
-let selectedAPIs = JSON.parse(localStorage.getItem('selectedAPIs') || '["tyyszy","dyttzy", "bfzy", "ruyi"]'); // 默认选中资源
+// 默认选中资源：tyyszy/dyttzy 已下线（不可播放/不支持搜索），改为实测可用的源
+let selectedAPIs = JSON.parse(localStorage.getItem('selectedAPIs') || '["ruyi","bfzy","zy360","ikun"]'); // 默认选中资源
 let customAPIs = JSON.parse(localStorage.getItem('customAPIs') || '[]'); // 存储自定义API列表
 
 // 添加当前播放的集数索引
@@ -11,8 +12,26 @@ let currentVideoTitle = '';
 // 全局变量用于倒序状态
 let episodesReversed = false;
 
+// 清理 localStorage 中已下线的内置源 id，避免老用户继续选中失效源
+function sanitizeSelectedAPIs() {
+    if (!Array.isArray(selectedAPIs)) return;
+    const before = selectedAPIs.length;
+    selectedAPIs = selectedAPIs.filter(id => id.startsWith('custom_') || API_SITES[id]);
+    if (selectedAPIs.length === 0) {
+        // 全部失效时回落到默认源
+        selectedAPIs = Object.keys(API_SITES).filter(k => !API_SITES[k].adult).slice(0, 4);
+    }
+    if (selectedAPIs.length !== before) {
+        localStorage.setItem('selectedAPIs', JSON.stringify(selectedAPIs));
+        console.log(`已清理 ${before - selectedAPIs.length} 个失效源`);
+    }
+}
+
 // 页面初始化
 document.addEventListener('DOMContentLoaded', function () {
+    // 清理已下线源（老用户 localStorage 里可能还留着 tyyszy/dyttzy 等）
+    sanitizeSelectedAPIs();
+
     // 初始化API复选框
     initAPICheckboxes();
 
@@ -28,7 +47,7 @@ document.addEventListener('DOMContentLoaded', function () {
     // 设置默认API选择（如果是第一次加载）
     if (!localStorage.getItem('hasInitializedDefaults')) {
         // 默认选中资源
-        selectedAPIs = ["tyyszy", "bfzy", "dyttzy", "ruyi"];
+        selectedAPIs = ["ruyi", "bfzy", "zy360", "ikun"];
         localStorage.setItem('selectedAPIs', JSON.stringify(selectedAPIs));
 
         // 默认选中过滤开关
@@ -658,8 +677,22 @@ async function search() {
             }
         });
 
-        // 对搜索结果进行排序：按名称优先，名称相同时按接口源排序
+        // 关键修复：过滤掉与关键词无关的结果。
+        // 部分采集站不识别 wd 参数（返回全站目录），或做分词/OR 模糊匹配
+        // （搜「摔跤吧！爸爸」返回一堆「爸爸XXX」），不处理会大面积污染搜索结果。
+        const rawCount = allResults.length;
+        allResults = filterRelevantResults(allResults, query);
+        if (rawCount > 0 && allResults.length === 0) {
+            console.warn(`关键词「${query}」在 ${rawCount} 条返回结果中无有效匹配，已全部丢弃`);
+        }
+
+        // 对搜索结果进行排序：精确命中优先，其次按名称，名称相同按接口源
+        const exactKey = normalizeTitle(query);
         allResults.sort((a, b) => {
+            const aExact = normalizeTitle(a.vod_name) === exactKey ? 0 : 1;
+            const bExact = normalizeTitle(b.vod_name) === exactKey ? 0 : 1;
+            if (aExact !== bExact) return aExact - bExact;
+
             // 首先按照视频名称排序
             const nameCompare = (a.vod_name || '').localeCompare(b.vod_name || '');
             if (nameCompare !== 0) return nameCompare;

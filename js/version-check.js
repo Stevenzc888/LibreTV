@@ -35,12 +35,15 @@ async function checkForUpdates() {
         });
         
         // 获取最新版本
+        // 注意：上游 LibreSpark/LibreTV 的 main 分支已重构为 Next.js 版本并移除了
+        // VERSION.txt（当前返回 404），继续请求它会让页脚一直显示"检测失败"。
+        // 这里改为读取本仓库自身（fork）的 VERSION.txt，由 .github/workflows/version.yml 维护。
         let latestVersion;
         const VERSION_URL = {
-            PROXY: 'https://ghfast.top/raw.githubusercontent.com/LibreSpark/LibreTV/main/VERSION.txt',
-            DIRECT: 'https://raw.githubusercontent.com/LibreSpark/LibreTV/main/VERSION.txt'
+            PROXY: 'https://ghfast.top/raw.githubusercontent.com/Stevenzc888/LibreTV/main/VERSION.txt',
+            DIRECT: 'https://raw.githubusercontent.com/Stevenzc888/LibreTV/main/VERSION.txt'
         };
-        const FETCH_TIMEOUT = 1500;
+        const FETCH_TIMEOUT = 4000;
         
         try {
             // 尝试使用代理URL获取最新版本

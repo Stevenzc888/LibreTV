@@ -2,7 +2,7 @@
 async function handleApiRequest(url) {
     const customApi = url.searchParams.get('customApi') || '';
     const customDetail = url.searchParams.get('customDetail') || '';
-    const source = url.searchParams.get('source') || 'heimuer';
+    const source = url.searchParams.get('source') || 'ruyi';
     
     try {
         if (url.pathname === '/api/search') {
@@ -70,7 +70,7 @@ async function handleApiRequest(url) {
         // 详情处理
         if (url.pathname === '/api/detail') {
             const id = url.searchParams.get('id');
-            const sourceCode = url.searchParams.get('source') || 'heimuer'; // 获取源代码
+            const sourceCode = url.searchParams.get('source') || 'ruyi'; // 获取源代码
             
             if (!id) {
                 throw new Error('缺少视频ID参数');
@@ -141,19 +141,36 @@ async function handleApiRequest(url) {
                 if (videoDetail.vod_play_url) {
                     // 分割不同播放源
                     const playSources = videoDetail.vod_play_url.split('$$$');
-                    
-                    // 提取第一个播放源的集数（通常为主要源）
-                    if (playSources.length > 0) {
-                        const mainSource = playSources[0];
-                        const episodeList = mainSource.split('#');
-                        
+
+                    // 原先只取第一个播放源组。实测多个源的第一个组是分享页/网页地址
+                    // （如 https://vip.dytt-hot.com/share/xxx），并非可直接播放的 m3u8，
+                    // 导致"能搜到但点开播不了"。这里改为遍历所有组，优先选 m3u8 集数最多的组。
+                    let bestEpisodes = [];
+                    let bestScore = -1;
+
+                    playSources.forEach(playSource => {
+                        const episodeList = playSource.split('#');
+
                         // 从每个集数中提取URL
-                        episodes = episodeList.map(ep => {
+                        const groupEpisodes = episodeList.map(ep => {
                             const parts = ep.split('$');
                             // 返回URL部分(通常是第二部分，如果有的话)
                             return parts.length > 1 ? parts[1] : '';
                         }).filter(url => url && (url.startsWith('http://') || url.startsWith('https://')));
-                    }
+
+                        if (groupEpisodes.length === 0) return;
+
+                        // 打分：m3u8 数量优先，其次总集数
+                        const m3u8Count = groupEpisodes.filter(url => url.includes('.m3u8')).length;
+                        const score = m3u8Count * 1000 + groupEpisodes.length;
+
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestEpisodes = groupEpisodes;
+                        }
+                    });
+
+                    episodes = bestEpisodes;
                 }
                 
                 // 如果没有找到播放地址，尝试使用正则表达式查找m3u8链接
@@ -290,12 +307,6 @@ async function handleSpecialSourceDetail(id, sourceCode) {
         
         // 根据不同源类型使用不同的正则表达式
         let matches = [];
-        
-        if (sourceCode === 'ffzy') {
-            // 非凡影视使用特定的正则表达式
-            const ffzyPattern = /\$(https?:\/\/[^"'\s]+?\/\d{8}\/\d+_[a-f0-9]+\/index\.m3u8)/g;
-            matches = html.match(ffzyPattern) || [];
-        }
         
         // 如果没有找到链接或者是其他源类型，尝试一个更通用的模式
         if (matches.length === 0) {
