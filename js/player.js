@@ -536,9 +536,35 @@ function initPlayer(videoUrl) {
                     });
                 });
 
+                // 部分源站的 CDN 不返回 CORS 头（例如独播库的 vid.dbokutv.com），
+                // 浏览器直接请求会被同源策略拦下，Hls.js 只会看到 NETWORK_ERROR。
+                // 这里做一次自动降级：首次网络错误时改用本站 /proxy/ 重新加载，
+                // 代理会补上 CORS 头，之后所有分片也会走代理。
+                let proxyFallbackTried = false;
+                function retryViaProxy() {
+                    if (proxyFallbackTried) return false;
+                    if (!/^https?:\/\//i.test(videoUrl)) return false;
+                    if (videoUrl.indexOf('/proxy/') !== -1) return false;
+                    proxyFallbackTried = true;
+                    const proxied = PROXY_URL + encodeURIComponent(videoUrl);
+                    console.warn('直连失败，改用本站代理重试:', videoUrl);
+                    try { hls.stopLoad(); } catch (e) {}
+                    try { hls.detachMedia(); } catch (e) {}
+                    hls.loadSource(proxied);
+                    hls.attachMedia(video);
+                    return true;
+                }
+
                 hls.on(Hls.Events.ERROR, function (event, data) {
                     // 增加错误计数
                     errorCount++;
+
+                    // CORS/网络类致命错误优先尝试代理降级（只做一次）
+                    if (data && data.fatal && data.type === Hls.ErrorTypes.NETWORK_ERROR && !playbackStarted) {
+                        if (retryViaProxy()) {
+                            return;
+                        }
+                    }
 
                     // 处理bufferAppendError
                     if (data.details === 'bufferAppendError') {
