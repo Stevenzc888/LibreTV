@@ -197,10 +197,15 @@ export async function onRequest(context) {
 
         const headers = new Headers({
             'User-Agent': getRandomUserAgent(),
-            'Accept': '*/*',
+            'Accept': request.headers.get('Accept') || '*/*',
             'Accept-Language': request.headers.get('Accept-Language') || 'zh-CN,zh;q=0.9,en;q=0.8',
             'Referer': referer
         });
+
+        // 视频播放依赖 Range 分段请求。不透传 Range 的话，浏览器无法 seek，
+        // 大文件也会被迫整段下载。
+        const incomingRange = request.headers.get('Range');
+        if (incomingRange) headers.set('Range', incomingRange);
 
         try {
             // 直接请求目标 URL
@@ -218,7 +223,7 @@ export async function onRequest(context) {
             // 原实现无条件使用 response.text()，会把 JPEG/PNG/视频分片等二进制数据
             // 按 UTF-8 解码，非法字节全部变成 U+FFFD（EF BF BD），
             // 导致豆瓣封面等图片经代理后全部损坏（naturalWidth=0 无法显示）。
-            // 这里按 Content-Type 分流：文本类走 text()，其余保留原始字节。
+            // 这里按 Content-Type 分流：文本类走 text()，其余直接流式透传。
             const contentType = response.headers.get('Content-Type') || '';
             const textual = isTextualContentType(contentType, targetUrl);
 
@@ -228,9 +233,11 @@ export async function onRequest(context) {
                 return { content, contentType, responseHeaders: response.headers, binary: false };
             }
 
-            const buffer = await response.arrayBuffer();
-            logDebug(`请求成功(二进制): ${targetUrl}, Content-Type: ${contentType}, 字节数: ${buffer.byteLength}`);
-            return { content: buffer, contentType, responseHeaders: response.headers, binary: true };
+            // 二进制不读取 body：视频可达 1GB，arrayBuffer() 会直接触发
+            // "Memory limit would be exceeded before EOF"。
+            // 保留 ReadableStream 交给上层原样转出。
+            logDebug(`请求成功(二进制流): ${targetUrl}, Content-Type: ${contentType}`);
+            return { stream: response.body, content: null, contentType, responseHeaders: response.headers, binary: true, status: response.status };
 
         } catch (error) {
              logDebug(`请求彻底失败: ${targetUrl}: ${error.message}`);
@@ -529,7 +536,7 @@ export async function onRequest(context) {
         }
 
         // --- 实际请求 ---
-        const { content, contentType, responseHeaders, binary } = await fetchContentWithType(targetUrl);
+        const { content, stream: binaryStream, contentType, responseHeaders, binary, status: upstreamStatus } = await fetchContentWithType(targetUrl);
 
         // --- 写入缓存 (KV) ---
         // 只缓存文本内容：二进制（图片/视频分片）既无法安全地 JSON 序列化，
@@ -549,18 +556,18 @@ export async function onRequest(context) {
         }
 
         // --- 处理响应 ---
-        // 二进制内容（图片/视频分片/字体等）直接原样返回，绝不做文本处理
+        // 二进制内容（图片/视频/字体等）直接流式透传，绝不做文本处理。
+        // 保留上游状态码（206 Partial Content 用于视频拖动）与 Content-Range。
         if (binary) {
-            logDebug(`内容为二进制 (类型: ${contentType})，原样返回: ${targetUrl}`);
+            logDebug(`内容为二进制 (类型: ${contentType})，流式返回: ${targetUrl}`);
             const binHeaders = new Headers(responseHeaders);
             binHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL}`);
             binHeaders.set("Access-Control-Allow-Origin", "*");
             binHeaders.set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
             binHeaders.set("Access-Control-Allow-Headers", "*");
-            // Content-Length 由运行时根据实际字节数计算，移除可能不一致的原值
-            binHeaders.delete('content-length');
+            binHeaders.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
             binHeaders.delete('content-encoding');
-            return new Response(content, { status: 200, headers: binHeaders });
+            return new Response(binaryStream, { status: upstreamStatus, headers: binHeaders });
         }
 
         if (isM3u8Content(content, contentType)) {

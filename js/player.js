@@ -723,10 +723,22 @@ function initPlayer(videoUrl) {
     })
 
     // 错误处理
+    // 原生播放（mp4 等）同样会遇到源站防盗链：例如 4K影视的 CDN
+    // 只要请求头里带 Origin 就直接 403，而浏览器的跨域 <video> 必然带 Origin。
+    // 这类请求无法在浏览器侧绕过，只能改由本站 /proxy/ 转发（服务端不带 Origin）。
+    // 这里对非 HLS 的直链也做一次代理降级重试。
+    let nativeProxyRetried = false;
     art.on('video:error', function (error) {
         // 如果正在切换视频，忽略错误
         if (window.isSwitchingVideo) {
             return;
+        }
+
+        if (!isHlsUrl && !nativeProxyRetried && /^https?:\/\//i.test(videoUrl) && videoUrl.indexOf('/proxy/') === -1) {
+            nativeProxyRetried = true;
+            const proxied = PROXY_URL + encodeURIComponent(videoUrl);
+            console.warn('直连播放失败，改用本站代理重试:', videoUrl);
+            try { art.url = proxied; art.play(); return; } catch (e) {}
         }
 
         // 隐藏所有加载指示器
