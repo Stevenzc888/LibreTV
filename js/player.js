@@ -437,11 +437,16 @@ function initPlayer(videoUrl) {
         liveDurationInfinity: false
     };
 
+    // 根据地址后缀判断播放类型。
+    // 原先写死 type:'m3u8'，遇到 mp4 直链（4k影视等源返回的就是 mp4）会走 Hls.js，
+    // 解析必然失败。这里只在确实是 m3u8 时才指定类型，其余交给浏览器原生播放。
+    const isHlsUrl = /\.m3u8?(\?|$)/i.test(videoUrl) || /mpegurl/i.test(videoUrl);
+
     // Create new ArtPlayer instance
     art = new Artplayer({
         container: '#player',
         url: videoUrl,
-        type: 'm3u8',
+        ...(isHlsUrl ? { type: 'm3u8' } : {}),
         title: videoTitle,
         volume: 0.8,
         isLive: false,

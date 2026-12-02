@@ -81,6 +81,27 @@ const API_SITES = {
         name: '猫眼资源'
     },
 
+    // ---- Webox 站点源（HTML 抓取，经 CMS 适配层转换）----
+    // 下面 4 个站都是网页站，没有原生 CMS 接口，由 Cloudflare Worker
+    // （webox-cms.yingxi-he2146.workers.dev）把网页转成苹果CMS JSON 供本站使用。
+    // 实测 2026-12-02：4 个源搜索正常，播放地址可直连。
+    dbku: {
+        api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/dbku',
+        name: '独播库'
+    },
+    ole: {
+        api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/ole',
+        name: '欧乐影院'
+    },
+    heitao: {
+        api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/heitao',
+        name: '黑桃短剧'
+    },
+    k4vm: {
+        api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/k4vm',
+        name: '4K影视'
+    },
+
     // 下面是一些成人内容的API源，默认隐藏，使用本项目浏览黄色内容违背项目初衷
     // 互联网上传播的色情内容将人彻底客体化、工具化，是性别解放和人类平等道路上的巨大障碍。
     // 这些黄色影片是资本主义父权制压迫的最恶毒体现，它将暴力和屈辱商品化，践踏人的尊严，对受害者造成无法弥愈的伤害，并毒害社会关系。

@@ -59,6 +59,23 @@ document.addEventListener('DOMContentLoaded', function () {
 
         // 标记已初始化默认值
         localStorage.setItem('hasInitializedDefaults', 'true');
+
+        // 首次访问时 douban.js 的 DOMContentLoaded 早于本文件执行（脚本顺序在前），
+        // 它读到的 doubanEnabled 还是 null，于是把豆瓣推荐区隐藏、开关置为未选中。
+        // 这里写入默认值后重新同步一次，否则新访客永远看不到豆瓣热门推荐。
+        if (typeof initDouban === 'function') {
+            const doubanToggleEl = document.getElementById('doubanToggle');
+            if (doubanToggleEl && !doubanToggleEl.checked) {
+                doubanToggleEl.checked = true;
+                const bg = doubanToggleEl.nextElementSibling;
+                const dot = bg && bg.nextElementSibling;
+                if (bg) bg.classList.add('bg-pink-600');
+                if (dot) dot.classList.add('translate-x-6');
+            }
+            if (typeof updateDoubanVisibility === 'function') {
+                updateDoubanVisibility();
+            }
+        }
     }
 
     // 设置黄色内容过滤器开关初始状态
