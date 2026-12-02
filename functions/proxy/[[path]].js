@@ -174,13 +174,32 @@ export async function onRequest(context) {
 
     // 获取远程内容及其类型
     async function fetchContentWithType(targetUrl) {
+        // Referer 处理：
+        // 浏览器请求本站图片时会把本站地址作为 Referer 带上，直接透传给源站会被
+        // 防盗链拦成 403（豆瓣图床就是这样：Referer 不是 movie.douban.com 直接 403）。
+        // 因此只有当 Referer 与目标站点同源时才透传，否则使用目标站点自身的 origin。
+        const incomingReferer = request.headers.get('Referer');
+        let referer = new URL(targetUrl).origin;
+        if (incomingReferer) {
+            try {
+                if (new URL(incomingReferer).origin === new URL(targetUrl).origin) {
+                    referer = incomingReferer;
+                }
+            } catch (e) {
+                // Referer 非法时忽略，用目标站点 origin
+            }
+        }
+
+        // 豆瓣图床需要 movie.douban.com 的 Referer，否则 418/403
+        if (/(^|\.)doubanio\.com$/i.test(new URL(targetUrl).hostname)) {
+            referer = 'https://movie.douban.com/';
+        }
+
         const headers = new Headers({
             'User-Agent': getRandomUserAgent(),
             'Accept': '*/*',
-            // 尝试传递一些原始请求的头信息
             'Accept-Language': request.headers.get('Accept-Language') || 'zh-CN,zh;q=0.9,en;q=0.8',
-            // 尝试设置 Referer 为目标网站的域名，或者传递原始 Referer
-            'Referer': request.headers.get('Referer') || new URL(targetUrl).origin
+            'Referer': referer
         });
 
         try {
@@ -195,11 +214,23 @@ export async function onRequest(context) {
                  throw new Error(`HTTP error ${response.status}: ${response.statusText}. URL: ${targetUrl}. Body: ${errorBody.substring(0, 150)}`);
             }
 
-            // 读取响应内容为文本
-            const content = await response.text();
+            // 关键：区分文本与二进制。
+            // 原实现无条件使用 response.text()，会把 JPEG/PNG/视频分片等二进制数据
+            // 按 UTF-8 解码，非法字节全部变成 U+FFFD（EF BF BD），
+            // 导致豆瓣封面等图片经代理后全部损坏（naturalWidth=0 无法显示）。
+            // 这里按 Content-Type 分流：文本类走 text()，其余保留原始字节。
             const contentType = response.headers.get('Content-Type') || '';
-            logDebug(`请求成功: ${targetUrl}, Content-Type: ${contentType}, 内容长度: ${content.length}`);
-            return { content, contentType, responseHeaders: response.headers }; // 同时返回原始响应头
+            const textual = isTextualContentType(contentType, targetUrl);
+
+            if (textual) {
+                const content = await response.text();
+                logDebug(`请求成功(文本): ${targetUrl}, Content-Type: ${contentType}, 内容长度: ${content.length}`);
+                return { content, contentType, responseHeaders: response.headers, binary: false };
+            }
+
+            const buffer = await response.arrayBuffer();
+            logDebug(`请求成功(二进制): ${targetUrl}, Content-Type: ${contentType}, 字节数: ${buffer.byteLength}`);
+            return { content: buffer, contentType, responseHeaders: response.headers, binary: true };
 
         } catch (error) {
              logDebug(`请求彻底失败: ${targetUrl}: ${error.message}`);
@@ -208,14 +239,47 @@ export async function onRequest(context) {
         }
     }
 
+    // 判断响应是否应按文本处理。
+    // 只有这些类型需要文本处理（m3u8 改写、字幕、JSON 接口），其余一律按二进制透传，
+    // 避免图片/视频分片被 UTF-8 解码破坏。
+    function isTextualContentType(contentType, targetUrl) {
+        const ct = (contentType || '').toLowerCase();
+        const path = (targetUrl || '').toLowerCase().split('?')[0];
+
+        // 1) m3u8/m3u 必须按文本处理，否则分片地址不会被改写到本地代理，
+        //    播放器会直连源站分片，遇到防盗链就播不了。
+        //    注意：很多源站把 m3u8 声明成 application/octet-stream，所以扩展名优先。
+        if (/\.m3u8?$/.test(path)) return true;
+        if (ct.includes('mpegurl') || ct.includes('m3u')) return true;
+
+        // 2) 明确的二进制类型
+        if (ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/') ||
+            ct.startsWith('font/') || ct.includes('octet-stream')) {
+            return false;
+        }
+
+        // 3) 明确的文本类型
+        if (ct.includes('json') || ct.includes('javascript') || ct.includes('xml') ||
+            ct.includes('text/') || ct.includes('plain') ||
+            ct.includes('x-subrip') || ct.includes('vtt')) {
+            return true;
+        }
+
+        // 4) 没有可用的 Content-Type 时按扩展名兜底
+        if (/\.(json|html?|xml|txt|vtt|srt|ass|js|css)$/.test(path)) return true;
+        if (/\.(jpe?g|png|gif|webp|bmp|avif|ico|svg|mp4|m4v|ts|m4s|aac|mp3|flac|woff2?|ttf|otf|wasm)$/.test(path)) return false;
+        // 无法判断时按文本处理，保持原有行为
+        return true;
+    }
+
     // 判断是否是 M3U8 内容
     function isM3u8Content(content, contentType) {
         // 检查 Content-Type
         if (contentType && (contentType.includes('application/vnd.apple.mpegurl') || contentType.includes('application/x-mpegurl') || contentType.includes('audio/mpegurl'))) {
             return true;
         }
-        // 检查内容本身是否以 #EXTM3U 开头
-        return content && typeof content === 'string' && content.trim().startsWith('#EXTM3U');
+        // 检查内容本身是否以 #EXTM3U 开头（仅文本；二进制内容已在上游分流）
+        return typeof content === 'string' && content.trim().startsWith('#EXTM3U');
     }
 
     // 判断是否是媒体文件 (根据扩展名和 Content-Type) - 这部分在此代理中似乎未使用，但保留
@@ -442,7 +506,7 @@ export async function onRequest(context) {
                 if (cachedDataJson) {
                     logDebug(`[缓存命中] 原始内容: ${targetUrl}`);
                     const cachedData = JSON.parse(cachedDataJson); // 解析 JSON
-                    const content = cachedData.body;
+                    const content = cachedData.body; // 仅文本内容会被缓存
                     let headers = {};
                     try { headers = JSON.parse(cachedData.headers); } catch(e){} // 解析头部
                     const contentType = headers['content-type'] || headers['Content-Type'] || '';
@@ -465,10 +529,12 @@ export async function onRequest(context) {
         }
 
         // --- 实际请求 ---
-        const { content, contentType, responseHeaders } = await fetchContentWithType(targetUrl);
+        const { content, contentType, responseHeaders, binary } = await fetchContentWithType(targetUrl);
 
         // --- 写入缓存 (KV) ---
-        if (kvNamespace) {
+        // 只缓存文本内容：二进制（图片/视频分片）既无法安全地 JSON 序列化，
+        // 也会迅速撑爆 KV 的写入额度。这类内容交给浏览器 HTTP 缓存即可。
+        if (kvNamespace && !binary) {
              try {
                  const headersToCache = {};
                  responseHeaders.forEach((value, key) => { headersToCache[key.toLowerCase()] = value; });
@@ -483,6 +549,20 @@ export async function onRequest(context) {
         }
 
         // --- 处理响应 ---
+        // 二进制内容（图片/视频分片/字体等）直接原样返回，绝不做文本处理
+        if (binary) {
+            logDebug(`内容为二进制 (类型: ${contentType})，原样返回: ${targetUrl}`);
+            const binHeaders = new Headers(responseHeaders);
+            binHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL}`);
+            binHeaders.set("Access-Control-Allow-Origin", "*");
+            binHeaders.set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
+            binHeaders.set("Access-Control-Allow-Headers", "*");
+            // Content-Length 由运行时根据实际字节数计算，移除可能不一致的原值
+            binHeaders.delete('content-length');
+            binHeaders.delete('content-encoding');
+            return new Response(content, { status: 200, headers: binHeaders });
+        }
+
         if (isM3u8Content(content, contentType)) {
             logDebug(`内容是 M3U8，开始处理: ${targetUrl}`);
             const processedM3u8 = await processM3u8Content(targetUrl, content, 0, env);
