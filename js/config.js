@@ -101,6 +101,12 @@ const API_SITES = {
         api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/k4vm',
         name: '4K影视'
     },
+    // 红果短剧：走官方网页公开接口（搜索 + 直链 mp4，非 CENC 加密）。
+    // 注意：未登录网页版每部剧只开放前 5 集，完整剧集需在红果 App 内观看。
+    hongguo: {
+        api: 'https://webox-cms.yingxi-he2146.workers.dev/cms/hongguo',
+        name: '红果短剧'
+    },
 
     // 下面是一些成人内容的API源，默认隐藏，使用本项目浏览黄色内容违背项目初衷
     // 互联网上传播的色情内容将人彻底客体化、工具化，是性别解放和人类平等道路上的巨大障碍。

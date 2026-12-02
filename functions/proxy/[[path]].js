@@ -190,9 +190,18 @@ export async function onRequest(context) {
             }
         }
 
+        const targetHost = new URL(targetUrl).hostname;
+
         // 豆瓣图床需要 movie.douban.com 的 Referer，否则 418/403
-        if (/(^|\.)doubanio\.com$/i.test(new URL(targetUrl).hostname)) {
+        if (/(^|\.)doubanio\.com$/i.test(targetHost)) {
             referer = 'https://movie.douban.com/';
+        }
+
+        // 红果短剧的 CDN 会拒绝以自身域名作 Referer 的请求（403），
+        // 用 hongguoduanju.com 或留空才放行（实测 206）。
+        if (/(^|\.)qznovelvod\.com$/i.test(targetHost) ||
+            /(^|\.)hgweb\./i.test(targetHost)) {
+            referer = 'https://hongguoduanju.com/';
         }
 
         const headers = new Headers({

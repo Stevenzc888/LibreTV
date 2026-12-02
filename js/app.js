@@ -5,7 +5,7 @@
 const DEFAULT_SELECTED_APIS = () =>
     Object.keys(API_SITES).filter(k => !API_SITES[k].adult);
 // 改动默认集合时 +1，老用户会在下次打开时自动补齐一次
-const SELECTED_APIS_VERSION = '2';
+const SELECTED_APIS_VERSION = '3';
 
 let selectedAPIs = JSON.parse(localStorage.getItem('selectedAPIs') || 'null') || DEFAULT_SELECTED_APIS();
 let customAPIs = JSON.parse(localStorage.getItem('customAPIs') || '[]'); // 存储自定义API列表
